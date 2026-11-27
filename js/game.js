@@ -7,10 +7,12 @@ function $(id) { return document.getElementById(id); }
 var stage = $('stage'), cv = $('cv'), ctx = cv.getContext('2d'), scale = 1, q = 1, sceneCv = {};
 function fit() {
   // Fit the 390x760 stage into any aspect ratio, centred (letterbox/pillarbox). Game state is untouched.
-  scale = Math.min(innerWidth / 390, innerHeight / 760);
+  // YouTube may start the game in a 0-sized frame: fall back to 1x so canvases never become 0x0.
+  var vw = innerWidth, vh = innerHeight;
+  scale = vw > 0 && vh > 0 ? Math.min(vw / 390, vh / 760) : 1;
   stage.style.transform = 'scale(' + scale + ')';
-  q = Math.min(window.devicePixelRatio || 1, 3) * scale;
-  cv.width = Math.round(W * q); cv.height = Math.round(H * q); sceneCv = {};
+  q = Math.max(Math.min(window.devicePixelRatio || 1, 3) * scale, 0.1);
+  cv.width = Math.max(1, Math.round(W * q)); cv.height = Math.max(1, Math.round(H * q)); sceneCv = {};
 }
 addEventListener('resize', fit); fit();
 
@@ -88,7 +90,7 @@ var PAL = {
 };
 function poly(c, pts, fill) { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (var i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]); c.closePath(); c.fillStyle = fill; c.fill(); }
 function paintScene(key) {
-  var P = PAL[key], sc = document.createElement('canvas'); sc.width = Math.round(W * q); sc.height = Math.round(H * q);
+  var P = PAL[key], sc = document.createElement('canvas'); sc.width = Math.max(1, Math.round(W * q)); sc.height = Math.max(1, Math.round(H * q));
   var c = sc.getContext('2d'); c.setTransform(q, 0, 0, q, 0, 0);
   var g = c.createLinearGradient(0, 0, 0, 640), st = [0, 0.2, 0.4, 0.62, 0.82, 1];
   for (var i = 0; i < 6; i++) g.addColorStop(st[i], P.sky[i]);
@@ -663,10 +665,11 @@ PB.onResume(function () {
 // 1) draw the loading screen and signal firstFrameReady, 2) load the cloud save, 3) show the menu and signal gameReady.
 stage.style.pointerEvents = 'none';
 goStart(); $('sub').textContent = 'loading'; $('bar').style.visibility = 'hidden';
-rafId = requestAnimationFrame(function (t) {
-  frame(t);
-  if (!firstFrame) { firstFrame = true; PB.firstFrameReady(); boot(); }
-});
+// Draw the first frame synchronously: YouTube keeps the game frame hidden until firstFrameReady, and hidden
+// frames get no requestAnimationFrame callbacks, so waiting for one would deadlock the boot.
+try { frame(performance.now()); } catch (e) { if (!rafId && !paused) rafId = requestAnimationFrame(frame); }
+firstFrame = true;
+PB.firstFrameReady(); boot();
 function boot() {
   PB.loadData().then(function (str) {
     SAVE = str ? parseSave(str) : freshSave();
